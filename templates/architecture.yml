@@ -1,0 +1,75 @@
+# New architecture template. Fill in each section, then run: refarch validate
+# Tip: put text in quotes if it contains a colon, comma inside {...}, ?, # or braces.
+
+id: my-architecture            # must match the file name
+title: My Architecture
+version: "0.1"
+status: draft                  # draft or stable
+direction: LR                  # diagram layout: LR (left to right) or TB (top to bottom)
+summary: >
+  One or two sentences: what this architecture lets an organization do safely.
+
+problem: >
+  What goes wrong without it. Plain language, one short paragraph.
+
+when_to_use:
+  - A situation where this design fits.
+not_for:
+  - Something deliberately out of scope.
+assumptions:
+  - Something this design takes for granted.
+
+# Zones are the boxes in the diagram (trust boundaries, environments, teams).
+zones:
+  - id: users                  # lowercase letters, digits, underscores
+    name: Users
+
+  - id: platform
+    name: Platform
+
+# Components sit inside a zone.
+components:
+  - id: user
+    name: User
+    zone: users
+    role: What this component does in the design.
+  - id: service
+    name: Example service
+    zone: platform
+    role: What this component does in the design.
+    examples: [Product A, Product B]   # optional, vendor-neutral where possible
+
+# Flows are the arrows. Add both_ways: true for a two-way arrow.
+flows:
+  - {from: user, to: service, label: "What travels along this arrow"}
+
+# Threats this design defends against. Optional framework mappings, e.g. {owasp-llm: ["LLM01:2026"]}.
+threats:
+  - id: TH-01
+    name: Example threat
+    description: What an attacker does and what happens if it works.
+
+# Controls. Every threat needs at least one control, and every control needs a NIST CSF 2.0 mapping.
+controls:
+  - id: CT-01
+    name: Example control
+    priority: foundational     # foundational, recommended or advanced
+    description: >
+      What to do, specifically enough that someone could implement it.
+    where: [service]           # component ids
+    mitigates: [TH-01]         # threat ids
+    frameworks:
+      nist-csf: [PR.AA]        # see frameworks/nist-csf-2.0.yml
+      cis: ["6"]               # see frameworks/cis-controls-v8.1.yml
+
+# Every control appears in exactly one phase.
+rollout:
+  - name: First phase
+    goal: What this phase achieves.
+    controls: [CT-01]
+
+metrics:
+  - {name: Something you can measure, target: "The goal"}
+
+references:
+  - {title: "A standard or guide this design draws on", url: "https://example.org/"}

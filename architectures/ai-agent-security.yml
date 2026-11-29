@@ -1,0 +1,329 @@
+id: ai-agent-security
+title: Secure AI Agents and LLM Applications
+version: "1.0"
+status: stable
+direction: TB   # diagram layout: LR (left to right, default) or TB (top to bottom)
+summary: >
+  Run AI assistants and agents that read company data and call tools, without letting prompt
+  injection, over-broad permissions or leaked context turn them into an attacker's tool.
+
+problem: >
+  An AI agent reads untrusted text (emails, web pages, documents) and can act through tools (send
+  email, query databases, run code). Anything it reads can try to give it instructions. If the agent
+  holds broad credentials or acts without checks, one poisoned document can make it leak data or
+  take harmful actions. The model can't be relied on to tell instructions from data, so the
+  protection has to come from the architecture around it.
+
+when_to_use:
+  - You're building an internal assistant, copilot or agent that uses retrieval (RAG) or tools.
+  - You're connecting agents to business systems through APIs or MCP servers.
+  - You need to show auditors how AI use is controlled and logged.
+
+not_for:
+  - Training or fine-tuning pipelines and model hosting security in depth.
+  - Choosing whether a use case is appropriate for AI (governance decisions upstream of this design).
+
+assumptions:
+  - Users sign in through the company identity provider.
+  - The model may be a hosted API or self-hosted; the controls are the same.
+  - Tools are reached through an API layer you control, not directly from the model.
+
+zones:
+  - id: users
+    name: People
+  - id: untrusted
+    name: Untrusted content
+  - id: app
+    name: AI application
+  - id: model
+    name: Model
+  - id: tools
+    name: Tools and data
+  - id: ops
+    name: Operations and governance
+
+components:
+  - id: user
+    name: User
+    zone: users
+    role: Signs in and asks the assistant or agent to do something.
+  - id: approver
+    name: Human approver
+    zone: users
+    role: Confirms high-impact actions before they run, often the user themselves.
+  - id: content
+    name: External content
+    zone: untrusted
+    role: Emails, web pages, tickets, uploaded files and tool results. Any of it can contain hidden instructions.
+  - id: gateway
+    name: AI gateway
+    zone: app
+    role: Authenticates users, routes to models, enforces rate, token and spend limits, and logs every call.
+    examples: [LiteLLM, Kong AI Gateway, cloud API gateways]
+  - id: guardrails
+    name: Input and output guardrails
+    zone: app
+    role: Screens inputs for injection and policy violations, and redacts secrets and personal data from outputs.
+    examples: [NeMo Guardrails, Llama Guard, Azure AI Content Safety, Amazon Bedrock Guardrails]
+  - id: orchestrator
+    name: Agent orchestrator
+    zone: app
+    role: Holds the instructions, plans steps, retrieves context and requests tool calls.
+    examples: [LangGraph, Semantic Kernel, custom code]
+  - id: llm
+    name: Language model
+    zone: model
+    role: Generates text and tool-call requests. Treated as untrusted, because it can be manipulated.
+    examples: [Hosted model API, self-hosted open-weight model]
+  - id: vectordb
+    name: Retrieval index
+    zone: tools
+    role: Searchable company knowledge for RAG, with document permissions kept alongside the content.
+    examples: [pgvector, Pinecone, OpenSearch, Azure AI Search]
+  - id: tool_broker
+    name: Tool broker
+    zone: tools
+    role: The only path from the agent to real systems. Enforces the tool allowlist, holds scoped credentials and asks for approval.
+    examples: [MCP gateway, API gateway with policy engine]
+  - id: business_apps
+    name: Business systems
+    zone: tools
+    role: Email, CRM, ticketing, databases and internal APIs the agent is allowed to use.
+  - id: sandbox
+    name: Code sandbox
+    zone: tools
+    role: Runs generated code in an isolated, short-lived environment without network access by default.
+    examples: [gVisor, Firecracker microVMs, managed code interpreters]
+  - id: registry
+    name: Model, prompt and tool registry
+    zone: ops
+    role: Versioned, reviewed models, system prompts and tool definitions, with evaluation results attached.
+  - id: telemetry
+    name: AI telemetry and SIEM
+    zone: ops
+    role: Records prompts, retrieved documents, tool calls, approvals and model versions, and runs detections.
+
+flows:
+  - {from: user, to: gateway, label: "Signed-in request"}
+  - {from: gateway, to: guardrails, label: "Input screening"}
+  - {from: guardrails, to: orchestrator, label: "Screened request"}
+  - {from: content, to: orchestrator, label: "Untrusted data, never instructions"}
+  - {from: orchestrator, to: llm, label: "Prompt without secrets"}
+  - {from: orchestrator, to: vectordb, label: "Retrieval filtered by the user's permissions"}
+  - {from: orchestrator, to: tool_broker, label: "Structured tool requests"}
+  - {from: tool_broker, to: approver, label: "Approval for high-impact actions"}
+  - {from: tool_broker, to: business_apps, label: "Scoped, short-lived credentials"}
+  - {from: tool_broker, to: sandbox, label: "Isolated code execution"}
+  - {from: orchestrator, to: guardrails, label: "Output screening"}
+  - {from: registry, to: orchestrator, label: "Approved versions only"}
+  - {from: gateway, to: telemetry, label: "Calls, tokens, cost"}
+  - {from: tool_broker, to: telemetry, label: "Tool calls and approvals"}
+
+threats:
+  - id: TH-01
+    name: Direct prompt injection
+    description: A user crafts input that overrides the agent's instructions or safety rules.
+    frameworks: {owasp-llm: ["LLM01:2026"]}
+  - id: TH-02
+    name: Indirect prompt injection
+    description: Instructions hidden in an email, web page or document the agent reads make it act for the attacker.
+    frameworks: {owasp-llm: ["LLM01:2026"]}
+  - id: TH-03
+    name: Excessive agency
+    description: The agent has more tools, permissions or autonomy than its task needs, so a manipulation or mistake causes real damage.
+    frameworks: {owasp-llm: ["LLM03:2026"]}
+  - id: TH-04
+    name: Sensitive data disclosure
+    description: The agent reveals data the user isn't allowed to see, including through retrieval that ignores permissions.
+    frameworks: {owasp-llm: ["LLM02:2026", "LLM09:2026"]}
+  - id: TH-05
+    name: Hidden context exposure
+    description: System prompts, tool definitions or credentials placed in the model's context are extracted.
+    frameworks: {owasp-llm: ["LLM08:2026"]}
+  - id: TH-06
+    name: Improper output handling
+    description: Model output is used directly in a browser, query, shell or API call, leading to XSS, injection or code execution.
+    frameworks: {owasp-llm: ["LLM10:2026"]}
+  - id: TH-07
+    name: Poisoned supply chain and data
+    description: A malicious model, plugin, MCP server or poisoned knowledge-base document changes the agent's behavior.
+    frameworks: {owasp-llm: ["LLM04:2026", "LLM05:2026"]}
+  - id: TH-08
+    name: Unbounded consumption
+    description: Loops, abuse or floods of requests drive up cost or take the service down.
+    frameworks: {owasp-llm: ["LLM06:2026"]}
+  - id: TH-09
+    name: Acting on wrong answers
+    description: Confident but incorrect output is trusted for decisions with real consequences.
+    frameworks: {owasp-llm: ["LLM07:2026"]}
+  - id: TH-10
+    name: No audit trail
+    description: Nobody can reconstruct what the agent read, decided and did, so incidents can't be investigated.
+
+controls:
+  - id: CT-01
+    name: Agents act with the user's identity and permissions
+    priority: foundational
+    description: >
+      Authenticate users at the gateway and pass their identity through to tools and retrieval.
+      Never give an agent a shared service account that can do more than the user can.
+    where: [gateway, tool_broker]
+    mitigates: [TH-03, TH-04]
+    frameworks: {nist-csf: [PR.AA], cis: ["6"]}
+  - id: CT-02
+    name: Least-privilege tool allowlist with brokered credentials
+    priority: foundational
+    description: >
+      Each agent gets only the tools its job needs, with the narrowest scopes. The broker holds
+      short-lived credentials and attaches them to approved calls. The model never sees them.
+    where: [tool_broker]
+    mitigates: [TH-03, TH-05]
+    frameworks: {nist-csf: [PR.AA], cis: ["5", "6"]}
+  - id: CT-03
+    name: Human approval for high-impact actions
+    priority: foundational
+    description: >
+      Payments, deletions, permission changes, external emails and anything irreversible need
+      explicit confirmation, showing exactly what will happen, before the broker executes it.
+    where: [tool_broker, approver]
+    mitigates: [TH-03, TH-02, TH-09]
+    frameworks: {nist-csf: [PR.AA, GV.RR], cis: ["6"]}
+  - id: CT-04
+    name: Untrusted content stays data
+    priority: foundational
+    description: >
+      Label and isolate retrieved and external content from instructions, strip hidden text and
+      invisible Unicode, and never let content read in a session unlock privileged tools without approval.
+    where: [orchestrator, guardrails]
+    mitigates: [TH-02, TH-01]
+    frameworks: {nist-csf: [PR.PS, PR.DS], cis: ["16"]}
+  - id: CT-05
+    name: Input and output guardrails
+    priority: recommended
+    description: >
+      Screen inputs with injection and policy classifiers, and redact secrets and personal data
+      from outputs. Treat guardrails as one layer: they reduce risk but can be bypassed.
+    where: [guardrails]
+    mitigates: [TH-01, TH-04]
+    frameworks: {nist-csf: [PR.DS, DE.CM], cis: ["3", "16"]}
+  - id: CT-06
+    name: Permission-aware retrieval
+    priority: foundational
+    description: >
+      Store document permissions with every indexed chunk and filter at query time by the user's
+      access. Keep separate indexes per tenant or sensitivity level.
+    where: [vectordb, orchestrator]
+    mitigates: [TH-04]
+    frameworks: {nist-csf: [PR.AA, PR.DS], cis: ["3", "6"]}
+  - id: CT-07
+    name: Nothing secret in the prompt
+    priority: foundational
+    description: >
+      Keep credentials, internal URLs and sensitive business rules out of system prompts and tool
+      descriptions. Assume anything in the model's context can be read out.
+    where: [orchestrator, registry]
+    mitigates: [TH-05]
+    frameworks: {nist-csf: [PR.DS], cis: ["3", "16"]}
+  - id: CT-08
+    name: Validate model output before use
+    priority: foundational
+    description: >
+      Require structured output with schemas, validate tool arguments, encode output for the place
+      it's used (HTML, SQL, shell), and never execute model output directly.
+    where: [orchestrator, tool_broker]
+    mitigates: [TH-06]
+    frameworks: {nist-csf: [PR.PS], cis: ["16"]}
+  - id: CT-09
+    name: Sandboxed code execution
+    priority: recommended
+    description: >
+      Run generated code in short-lived, isolated sandboxes with no network access by default,
+      strict CPU, memory and time limits, and no access to credentials.
+    where: [sandbox]
+    mitigates: [TH-06, TH-03]
+    frameworks: {nist-csf: [PR.PS, PR.IR], cis: ["4", "16"]}
+  - id: CT-10
+    name: Rate, token and spend limits
+    priority: recommended
+    description: >
+      Set per-user and per-agent limits on requests, tokens, tool calls and cost, detect loops, and
+      cut off runaway sessions automatically.
+    where: [gateway]
+    mitigates: [TH-08]
+    frameworks: {nist-csf: [PR.IR], cis: ["16"]}
+  - id: CT-11
+    name: Controlled AI supply chain
+    priority: recommended
+    description: >
+      Use only approved models, prompts, plugins and MCP servers from the registry, pin versions,
+      review third-party tools before use, and track where knowledge-base content comes from.
+    where: [registry, vectordb]
+    mitigates: [TH-07]
+    frameworks: {nist-csf: [GV.SC, ID.AM], cis: ["2", "15", "16"]}
+  - id: CT-12
+    name: Evaluations and red teaming before every release
+    priority: recommended
+    description: >
+      Run prompt-injection, data-leak and jailbreak test suites, plus task accuracy checks, before
+      deploying any change to the model, prompt, tools or retrieval data.
+    where: [registry]
+    mitigates: [TH-01, TH-02, TH-07, TH-09]
+    frameworks: {nist-csf: [ID.RA, ID.IM], cis: ["16", "18"]}
+  - id: CT-13
+    name: Complete AI telemetry
+    priority: foundational
+    description: >
+      Log prompts, retrieved document IDs, tool calls with arguments, approvals, model and prompt
+      versions and cost, then send them to the SIEM with detections for injection attempts and unusual tool use.
+    where: [telemetry, gateway, tool_broker]
+    mitigates: [TH-10, TH-03, TH-08]
+    frameworks: {nist-csf: [DE.CM, DE.AE], cis: ["8"]}
+  - id: CT-14
+    name: Grounded answers and user awareness
+    priority: recommended
+    description: >
+      Show sources for answers, signal uncertainty, and train users that AI output needs checking
+      before it's used for decisions with consequences.
+    where: [orchestrator]
+    mitigates: [TH-09]
+    frameworks: {nist-csf: [PR.AT], cis: ["14"]}
+  - id: CT-15
+    name: AI kill switch and incident playbook
+    priority: advanced
+    description: >
+      Be able to disable an agent's tools, revoke its credentials and roll back a model or prompt
+      version within minutes, with a rehearsed playbook for AI incidents.
+    where: [tool_broker, registry]
+    mitigates: [TH-03, TH-07]
+    frameworks: {nist-csf: [RS.MA, RS.MI], cis: ["17"]}
+
+rollout:
+  - name: Limit the blast radius
+    goal: Even a fully manipulated agent can only do what a careful user could.
+    controls: [CT-01, CT-02, CT-03, CT-07, CT-08]
+  - name: Protect the data
+    goal: The agent only sees what the user may see, and untrusted text can't take control.
+    controls: [CT-06, CT-04, CT-05]
+  - name: See everything
+    goal: Every action is recorded and costs are capped.
+    controls: [CT-13, CT-10]
+  - name: Assure changes
+    goal: No model, prompt or tool reaches production untested.
+    controls: [CT-11, CT-12, CT-09]
+  - name: Operate safely
+    goal: Users know the limits, and incidents can be stopped in minutes.
+    controls: [CT-14, CT-15]
+
+metrics:
+  - {name: Tool calls using brokered, scoped credentials, target: 100%}
+  - {name: High-impact actions executed without approval, target: "0"}
+  - {name: Prompt-injection test cases blocked or contained, target: "95%+, tracked per release"}
+  - {name: Agent sessions with full telemetry, target: 100%}
+  - {name: Time to disable an agent's tools, target: Under 15 minutes}
+  - {name: Agents with secrets in prompts or tool definitions, target: "0"}
+
+references:
+  - {title: "OWASP GenAI Security Project: Top 10 for LLM Applications and Agentic Applications", url: "https://genai.owasp.org/"}
+  - {title: "NIST AI Risk Management Framework", url: "https://www.nist.gov/itl/ai-risk-management-framework"}
+  - {title: "NIST AI 600-1: Generative AI Profile", url: "https://doi.org/10.6028/NIST.AI.600-1"}
+  - {title: "MITRE ATLAS", url: "https://atlas.mitre.org/"}

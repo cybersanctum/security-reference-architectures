@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "refarch"
+version = "0.1.0"
+description = "Security reference architectures as code: YAML designs validated for gaps, mapped to NIST CSF 2.0, CIS Controls and OWASP, rendered as diagrams and docs."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "CyberSanctum" }]
+keywords = ["security-architecture", "zero-trust", "pki", "ai-security", "nist-csf", "cis-controls"]
+dependencies = ["PyYAML>=6"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/cybersanctum/security-reference-architectures"
+
+[project.scripts]
+refarch = "refarch.cli:main"
+
+[tool.setuptools]
+packages = ["refarch"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

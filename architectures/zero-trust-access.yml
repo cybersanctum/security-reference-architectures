@@ -1,0 +1,282 @@
+id: zero-trust-access
+title: Zero Trust Access for the Workforce
+version: "1.0"
+status: stable
+summary: >
+  Give employees and contractors access to private applications and SaaS based on who they are,
+  the health of their device and the application they need, instead of putting them on the network
+  through a VPN.
+
+problem: >
+  Traditional remote access puts a user on the network once the VPN accepts their password, and the
+  network then trusts them. Stolen credentials, an infected laptop or an exploited VPN appliance
+  give an attacker the same broad reach. Internet-facing VPN appliances have been among the most
+  exploited systems of recent years, and a single phished session is often enough to start a breach.
+
+when_to_use:
+  - You're replacing or reducing a network VPN for remote and hybrid workers.
+  - You have SaaS and private applications and want one consistent access policy for both.
+  - You need to show auditors who can reach what, and why.
+
+not_for:
+  - Machine-to-machine and workload access inside your data center or cloud (see a service mesh or workload identity design).
+  - Customer and partner identity (CIAM).
+
+assumptions:
+  - One identity provider is, or will become, the source of truth for workforce identities.
+  - Company devices are enrolled in device management and run an endpoint security agent.
+  - A security service edge (SSE) or ZTNA service is available, cloud-delivered or self-hosted.
+
+zones:
+  - id: users
+    name: Users and devices
+  - id: identity
+    name: Identity and policy
+  - id: edge
+    name: Security service edge
+  - id: apps
+    name: Private applications
+  - id: saas
+    name: SaaS
+  - id: soc
+    name: Security operations
+
+components:
+  - id: user
+    name: Workforce user
+    zone: users
+    role: Employee or contractor who signs in once and reaches only the apps their role allows.
+  - id: device
+    name: Managed device
+    zone: users
+    role: Company laptop or phone with disk encryption, endpoint detection and response, and the access client.
+    examples: [Windows, macOS, iOS, Android]
+  - id: idp
+    name: Identity provider
+    zone: identity
+    role: Single sign-on, phishing-resistant MFA, conditional access and the joiner-mover-leaver lifecycle.
+    examples: [Microsoft Entra ID, Okta, Ping Identity, Google Workspace]
+  - id: mdm
+    name: Device management
+    zone: identity
+    role: Enrolls devices, enforces configuration baselines and reports compliance to the identity provider.
+    examples: [Microsoft Intune, Jamf, Workspace ONE]
+  - id: policy
+    name: Access policy engine
+    zone: identity
+    role: Decides each access request from identity, group, device health, location and risk (the policy decision point).
+    examples: [Conditional access, ZTNA policy engine]
+  - id: pam
+    name: Privileged access management
+    zone: identity
+    role: Grants admin rights just in time, brokers and records privileged sessions.
+    examples: [CyberArk, BeyondTrust, Delinea, Entra PIM]
+  - id: sse
+    name: Security service edge
+    zone: edge
+    role: Enforces policy on every connection (the policy enforcement point) with ZTNA, secure web gateway, CASB and DLP.
+    examples: [Zscaler, Netskope, Palo Alto Prisma Access, Cloudflare One]
+  - id: connector
+    name: App connector
+    zone: apps
+    role: Runs next to private apps and dials out to the SSE, so apps need no inbound ports.
+  - id: private_app
+    name: Private applications
+    zone: apps
+    role: Internal web apps, SSH and RDP targets, file shares and APIs in data centers or cloud.
+  - id: saas_app
+    name: SaaS applications
+    zone: saas
+    role: Business SaaS federated to the identity provider.
+    examples: [Microsoft 365, Salesforce, ServiceNow, Workday]
+  - id: siem
+    name: SIEM and SOAR
+    zone: soc
+    role: Collects identity, access and session logs, runs detections and automated response.
+    examples: [Splunk, Microsoft Sentinel, Google SecOps, Elastic]
+
+flows:
+  - {from: user, to: idp, label: "SSO with phishing-resistant MFA"}
+  - {from: device, to: mdm, label: "Posture check-in"}
+  - {from: mdm, to: idp, label: "Device compliance signal"}
+  - {from: idp, to: policy, label: "Identity, groups and risk"}
+  - {from: device, to: sse, label: "All traffic through the access client"}
+  - {from: sse, to: policy, label: "Is this request allowed?"}
+  - {from: connector, to: sse, label: "Outbound-only tunnel"}
+  - {from: connector, to: private_app, label: "Only the approved app"}
+  - {from: sse, to: saas_app, label: "Inline CASB and DLP"}
+  - {from: idp, to: saas_app, label: "SAML / OIDC federation"}
+  - {from: pam, to: private_app, label: "Brokered admin sessions"}
+  - {from: idp, to: siem, label: "Sign-in and risk logs"}
+  - {from: sse, to: siem, label: "Access and web logs"}
+  - {from: pam, to: siem, label: "Privileged session logs"}
+
+threats:
+  - id: TH-01
+    name: Credential phishing and MFA fatigue
+    description: Stolen passwords, one-time codes or approved push prompts give an attacker a valid sign-in.
+  - id: TH-02
+    name: Session token theft
+    description: Session cookies or tokens stolen by an adversary-in-the-middle page or infostealer are replayed from the attacker's machine.
+  - id: TH-03
+    name: Compromised or unmanaged device
+    description: An infected or personal device reaches company apps with valid credentials.
+  - id: TH-04
+    name: Lateral movement
+    description: A foothold from one user or device spreads across a flat network that the VPN exposed.
+  - id: TH-05
+    name: Exploited remote access infrastructure
+    description: Internet-facing VPN concentrators and published apps are attacked directly through vulnerabilities.
+  - id: TH-06
+    name: Standing privileged access
+    description: Permanent admin accounts are stolen or misused, giving instant high-impact access.
+  - id: TH-07
+    name: Data exfiltration
+    description: Data is moved to personal cloud storage, unsanctioned SaaS or AI tools.
+  - id: TH-08
+    name: Misuse of valid access goes unnoticed
+    description: A compromised account or insider behaves abnormally and nobody sees it.
+  - id: TH-09
+    name: Access creep
+    description: Users keep access after changing roles or leaving, so the blast radius grows over time.
+
+controls:
+  - id: CT-01
+    name: Single sign-on for every application
+    priority: foundational
+    description: >
+      Put every SaaS and private application behind the one identity provider, and disable local
+      app passwords where the app allows it. One place to enforce MFA, policy and offboarding.
+    where: [idp, saas_app, private_app]
+    mitigates: [TH-01, TH-09]
+    frameworks: {nist-csf: [PR.AA], cis: ["6"]}
+  - id: CT-02
+    name: Phishing-resistant MFA
+    priority: foundational
+    description: >
+      Use FIDO2 security keys, passkeys or certificate-based authentication, starting with admins
+      and high-risk roles. Remove SMS, voice and simple push approval as fallbacks.
+    where: [idp, device]
+    mitigates: [TH-01]
+    frameworks: {nist-csf: [PR.AA], cis: ["6"]}
+  - id: CT-03
+    name: Device health in every access decision
+    priority: foundational
+    description: >
+      Allow access only from enrolled, compliant devices with a healthy endpoint agent, or give
+      unmanaged devices browser-only, no-download access.
+    where: [mdm, idp, policy]
+    mitigates: [TH-03, TH-02]
+    frameworks: {nist-csf: [PR.AA, PR.PS], cis: ["1", "4"]}
+  - id: CT-04
+    name: Short sessions and continuous evaluation
+    priority: recommended
+    description: >
+      Keep session lifetimes short, re-check risk during the session, bind tokens to the device
+      where supported, and revoke sessions immediately when risk changes.
+    where: [idp, policy]
+    mitigates: [TH-02]
+    frameworks: {nist-csf: [PR.AA], cis: ["6"]}
+  - id: CT-05
+    name: Per-application access instead of network access
+    priority: foundational
+    description: >
+      Users connect to a named application, never to a network segment. The SSE checks policy on
+      every request and the user can't see or scan anything else.
+    where: [sse, policy]
+    mitigates: [TH-04, TH-05]
+    frameworks: {nist-csf: [PR.AA, PR.IR], cis: ["12"]}
+  - id: CT-06
+    name: Outbound-only connectors, retire the VPN
+    priority: recommended
+    description: >
+      Publish private apps through connectors that dial out, remove inbound firewall rules, then
+      decommission internet-facing VPN appliances once traffic has moved.
+    where: [connector, private_app]
+    mitigates: [TH-05]
+    frameworks: {nist-csf: [PR.IR, PR.PS], cis: ["12", "4"]}
+  - id: CT-07
+    name: Least-privilege app segments
+    priority: foundational
+    description: >
+      Grant each group only the applications and ports its role needs. Start from current usage
+      logs, not from "allow all".
+    where: [policy, connector]
+    mitigates: [TH-04, TH-09]
+    frameworks: {nist-csf: [PR.AA], cis: ["6"]}
+  - id: CT-08
+    name: Just-in-time privileged access
+    priority: recommended
+    description: >
+      No standing admin rights. Admins request elevation for a time-boxed task with approval, and
+      sessions are brokered and recorded.
+    where: [pam, private_app]
+    mitigates: [TH-06]
+    frameworks: {nist-csf: [PR.AA, DE.CM], cis: ["5", "6"]}
+  - id: CT-09
+    name: Inline data protection
+    priority: recommended
+    description: >
+      Inspect web and SaaS traffic, block uploads to unsanctioned apps and personal storage, and
+      apply DLP to sensitive data, including what's pasted into AI tools.
+    where: [sse]
+    mitigates: [TH-07]
+    frameworks: {nist-csf: [PR.DS], cis: ["3", "9"]}
+  - id: CT-10
+    name: Automated joiner-mover-leaver and access reviews
+    priority: foundational
+    description: >
+      Drive accounts and group membership from HR records, remove access on the same day someone
+      leaves, and review privileged and sensitive access every quarter.
+    where: [idp]
+    mitigates: [TH-09]
+    frameworks: {nist-csf: [PR.AA, GV.RR], cis: ["5", "6"]}
+  - id: CT-11
+    name: Identity and access detections
+    priority: foundational
+    description: >
+      Send sign-in, policy, SSE and privileged session logs to the SIEM. Alert on impossible travel,
+      token replay, MFA method changes, new admin grants and unusual data volumes.
+    where: [siem]
+    mitigates: [TH-08, TH-02, TH-01]
+    frameworks: {nist-csf: [DE.CM, DE.AE], cis: ["8", "13"]}
+  - id: CT-12
+    name: Automated response
+    priority: advanced
+    description: >
+      Playbooks that revoke sessions, reset credentials, disable accounts and isolate devices
+      within minutes of a high-confidence alert.
+    where: [siem, idp]
+    mitigates: [TH-08, TH-02, TH-03]
+    frameworks: {nist-csf: [RS.MA, RS.MI], cis: ["17"]}
+
+rollout:
+  - name: Identity foundation
+    goal: One identity provider, strong MFA and visibility before changing how people connect.
+    controls: [CT-01, CT-02, CT-10, CT-11]
+  - name: Device trust
+    goal: Only healthy, managed devices get full access.
+    controls: [CT-03, CT-04]
+  - name: Replace the VPN
+    goal: Move users app by app from network access to per-application access.
+    controls: [CT-05, CT-07, CT-06]
+  - name: Privilege and data
+    goal: Remove standing admin rights and control where data goes.
+    controls: [CT-08, CT-09]
+  - name: Automate response
+    goal: Contain account and device compromise in minutes.
+    controls: [CT-12]
+
+metrics:
+  - {name: Applications behind single sign-on, target: 100%}
+  - {name: Users on phishing-resistant MFA, target: "100% of admins, 95%+ of all users"}
+  - {name: Access requests from compliant devices, target: 95%+}
+  - {name: Internet-facing remote access services, target: "0"}
+  - {name: Standing admin accounts, target: "0 (break-glass only)"}
+  - {name: Time to remove access after someone leaves, target: Under 1 hour}
+
+references:
+  - {title: "NIST SP 800-207: Zero Trust Architecture", url: "https://csrc.nist.gov/pubs/sp/800/207/final"}
+  - {title: "CISA Zero Trust Maturity Model", url: "https://www.cisa.gov/zero-trust-maturity-model"}
+  - {title: "NIST Cybersecurity Framework 2.0", url: "https://www.nist.gov/cyberframework"}
+  - {title: "CIS Critical Security Controls", url: "https://www.cisecurity.org/controls"}

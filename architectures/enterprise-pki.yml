@@ -1,0 +1,315 @@
+id: enterprise-pki
+title: Enterprise PKI and Certificate Lifecycle
+version: "1.0"
+status: stable
+summary: >
+  Run internal certificate authorities safely, automate every certificate from request to renewal,
+  watch public issuance for your domains, and prepare the move to post-quantum cryptography.
+
+problem: >
+  Certificates protect almost every connection, yet most organizations can't say how many they
+  have, who owns them or when they expire. Public TLS certificate lifetimes are shrinking under
+  CA/Browser Forum ballot SC-081v3: a maximum of 200 days from 15 March 2026, 100 days from 15 March
+  2027 and 47 days from 15 March 2029. Manual renewal stops being possible, and a compromised CA key
+  or a forgotten certificate can still cause an outage or a breach.
+
+when_to_use:
+  - You run, or plan to run, internal CAs for TLS, device, Wi-Fi/VPN or workload certificates.
+  - Certificate-related outages have happened, or certificate ownership is unclear.
+  - You need a plan for shorter certificate lifetimes and post-quantum cryptography.
+
+not_for:
+  - Code-signing and document-signing PKI (similar principles, different issuance controls).
+  - Customer-facing digital signature services.
+
+assumptions:
+  - Internet-facing services use certificates from public CAs; internal services use your own CAs.
+  - Hardware security modules (on-premises or cloud HSM) are available for CA keys.
+
+zones:
+  - id: offline
+    name: Offline root (air-gapped)
+  - id: ca
+    name: CA tier
+  - id: automation
+    name: Automation and lifecycle
+  - id: consumers
+    name: Certificate consumers
+  - id: public
+    name: Public trust
+  - id: soc
+    name: Security operations
+
+components:
+  - id: root_ca
+    name: Offline root CA
+    zone: offline
+    role: Signs only the issuing CAs. Powered off and air-gapped, used only in recorded key ceremonies.
+  - id: hsm
+    name: Hardware security modules
+    zone: ca
+    role: Generate and hold CA private keys so they can't be copied, with FIPS 140-3 validated hardware.
+    examples: [Thales Luna, Entrust nShield, AWS CloudHSM, Azure Managed HSM]
+  - id: issuing_ca
+    name: Issuing CAs
+    zone: ca
+    role: Separate CAs per purpose (server TLS, devices, users, workloads), each limited by name constraints and policy.
+    examples: [Microsoft AD CS, EJBCA, AWS Private CA, Google CAS, Smallstep]
+  - id: revocation
+    name: Revocation services
+    zone: ca
+    role: Publish CRLs and answer OCSP queries so relying parties can reject revoked certificates.
+  - id: clm
+    name: Certificate lifecycle manager
+    zone: automation
+    role: Inventory, ownership, policy, approvals, renewal tracking and reporting across every CA.
+    examples: [Keyfactor, CyberArk Certificate Manager, AppViewX, DigiCert Trust Lifecycle Manager]
+  - id: enroll
+    name: Enrollment endpoints
+    zone: automation
+    role: Automated issuance and renewal with ACME for servers and EST or SCEP for devices.
+    examples: [ACME, EST, SCEP, cert-manager]
+  - id: secrets
+    name: Workload identity and secrets
+    zone: automation
+    role: Issues short-lived certificates to services and keeps private keys out of code and config files.
+    examples: [HashiCorp Vault, SPIFFE/SPIRE, cloud KMS]
+  - id: servers
+    name: Servers and load balancers
+    zone: consumers
+    role: Web servers, load balancers, ingress controllers and APIs using TLS certificates.
+  - id: devices
+    name: Endpoints and network devices
+    zone: consumers
+    role: Laptops, phones, Wi-Fi, VPN and network gear using certificates for device identity (802.1X, mTLS).
+  - id: workloads
+    name: Services and service mesh
+    zone: consumers
+    role: Microservices authenticating to each other with mutual TLS.
+  - id: public_ca
+    name: Public CAs
+    zone: public
+    role: Issue browser-trusted certificates for internet-facing names.
+    examples: [Let's Encrypt, DigiCert, Sectigo, Google Trust Services]
+  - id: ct_logs
+    name: Certificate Transparency logs
+    zone: public
+    role: Public, append-only logs where every browser-trusted certificate must be recorded.
+  - id: monitor
+    name: Certificate monitoring
+    zone: soc
+    role: Watches CT logs for unexpected issuance and look-alike domains, and checks live certificates for expiry and weak settings.
+    examples: [certwatch, Cert Spotter, CLM discovery scans]
+  - id: siem
+    name: SIEM
+    zone: soc
+    role: Collects CA audit, issuance and monitoring events and alerts on anomalies.
+
+flows:
+  - {from: root_ca, to: issuing_ca, label: "Signs issuing CA certificates (ceremony)"}
+  - {from: issuing_ca, to: hsm, label: "Key operations stay in the HSM", both_ways: true}
+  - {from: clm, to: enroll, label: "Policy: key types, lifetimes, allowed names"}
+  - {from: enroll, to: issuing_ca, label: "Approved requests"}
+  - {from: servers, to: enroll, label: "ACME automatic renewal"}
+  - {from: devices, to: enroll, label: "EST/SCEP via device management"}
+  - {from: workloads, to: secrets, label: "Short-lived workload certificates"}
+  - {from: secrets, to: issuing_ca, label: "Workload intermediate CA"}
+  - {from: clm, to: public_ca, label: "Public TLS via ACME or API"}
+  - {from: public_ca, to: ct_logs, label: "Every certificate logged"}
+  - {from: monitor, to: ct_logs, label: "Watch for unexpected issuance"}
+  - {from: monitor, to: servers, label: "Live expiry and configuration checks"}
+  - {from: servers, to: revocation, label: "Revocation status (OCSP/CRL)"}
+  - {from: issuing_ca, to: siem, label: "CA audit and issuance logs"}
+  - {from: monitor, to: siem, label: "Alerts"}
+
+threats:
+  - id: TH-01
+    name: CA private key compromise
+    description: An attacker with a CA key can issue certificates your systems trust for any name.
+  - id: TH-02
+    name: Expired certificate outage
+    description: A forgotten certificate expires and takes down a site, API or VPN. Shorter lifetimes make this far more likely without automation.
+  - id: TH-03
+    name: Unauthorized or mis-issued certificates
+    description: Certificates are issued for your names by a CA or person you didn't approve, through shadow IT, a compromised account or a CA error.
+  - id: TH-04
+    name: Weak or deprecated cryptography
+    description: Short RSA keys, SHA-1 signatures or outdated protocols stay in use because nobody tracks them.
+  - id: TH-05
+    name: Private key theft
+    description: Server and workload private keys are copied from files, backups or code repositories.
+  - id: TH-06
+    name: Revocation that doesn't work
+    description: A compromised certificate can't be revoked quickly, or relying parties never check.
+  - id: TH-07
+    name: No certificate inventory
+    description: Without a full list of certificates and owners, a CA distrust event or a key compromise can't be handled in time.
+  - id: TH-08
+    name: Quantum risk and no crypto agility
+    description: Data captured today could be decrypted by future quantum computers, and hard-coded algorithms make migration slow.
+  - id: TH-09
+    name: Look-alike domains with valid certificates
+    description: Attackers get real certificates for names resembling yours to make phishing sites look trustworthy.
+
+controls:
+  - id: CT-01
+    name: Offline root with controlled key ceremonies
+    priority: foundational
+    description: >
+      Keep the root CA offline in an HSM, use it only in scripted, recorded ceremonies with dual
+      control and split knowledge, and store backups in separate secure locations.
+    where: [root_ca, hsm]
+    mitigates: [TH-01]
+    frameworks: {nist-csf: [PR.DS, PR.PS, PR.AA], cis: ["3", "4"]}
+  - id: CT-02
+    name: HSM-protected issuing CAs, separated by purpose
+    priority: foundational
+    description: >
+      Generate issuing CA keys inside FIPS 140-3 validated HSMs. Use separate issuing CAs per
+      purpose, with name constraints and certificate profiles that limit what each can issue.
+    where: [issuing_ca, hsm]
+    mitigates: [TH-01, TH-03]
+    frameworks: {nist-csf: [PR.DS, PR.PS], cis: ["3", "4"]}
+  - id: CT-03
+    name: Certificate policy
+    priority: foundational
+    description: >
+      Write down which key types and sizes are allowed, maximum lifetimes, who may request which
+      names, approval rules and every certificate's required owner. Enforce it in the lifecycle tooling.
+    where: [clm]
+    mitigates: [TH-03, TH-04]
+    frameworks: {nist-csf: [GV.PO, PR.PS], cis: ["4"]}
+  - id: CT-04
+    name: Automated issuance and renewal everywhere
+    priority: foundational
+    description: >
+      Use ACME for servers and EST or SCEP for devices, so certificates renew automatically well
+      before expiry. Design for 47-day public certificates now, not in 2029.
+    where: [enroll, clm, servers, devices]
+    mitigates: [TH-02, TH-05]
+    frameworks: {nist-csf: [PR.PS, PR.IR], cis: ["4"]}
+  - id: CT-05
+    name: Complete certificate inventory with owners
+    priority: foundational
+    description: >
+      Discover certificates from every CA, CT logs and network scans. Record an owner, purpose and
+      renewal method for each. A certificate without an owner is a future outage.
+    where: [clm, monitor]
+    mitigates: [TH-07, TH-02]
+    frameworks: {nist-csf: [ID.AM], cis: ["1", "2"]}
+  - id: CT-06
+    name: CAA records for every domain
+    priority: foundational
+    description: >
+      Publish DNS CAA records listing the only public CAs allowed to issue for your domains, with
+      an iodef contact for violation reports.
+    where: [public_ca]
+    mitigates: [TH-03]
+    frameworks: {nist-csf: [PR.PS], cis: ["4"]}
+  - id: CT-07
+    name: Certificate Transparency monitoring
+    priority: foundational
+    description: >
+      Watch CT logs for every certificate issued for your domains and alert on unexpected CAs,
+      unknown hostnames and new certificates for look-alike domains.
+    where: [monitor, ct_logs]
+    mitigates: [TH-03, TH-09]
+    frameworks: {nist-csf: [DE.CM], cis: ["13"]}
+  - id: CT-08
+    name: Keys that never leave where they're used
+    priority: recommended
+    description: >
+      Generate private keys on the server, device or HSM that uses them, mark them non-exportable
+      where supported, and scan code repositories for committed keys.
+    where: [servers, workloads, secrets]
+    mitigates: [TH-05]
+    frameworks: {nist-csf: [PR.DS], cis: ["3", "16"]}
+  - id: CT-09
+    name: Short-lived workload certificates
+    priority: recommended
+    description: >
+      Issue service certificates that last hours or days through workload identity, so a stolen
+      key expires before it's useful and revocation matters less.
+    where: [secrets, workloads]
+    mitigates: [TH-05, TH-06]
+    frameworks: {nist-csf: [PR.AA, PR.DS], cis: ["6"]}
+  - id: CT-10
+    name: Reliable, tested revocation
+    priority: recommended
+    description: >
+      Run CRL and OCSP services with high availability, make relying applications check them, and
+      test the revocation runbook regularly.
+    where: [revocation]
+    mitigates: [TH-06]
+    frameworks: {nist-csf: [PR.IR, RS.MI], cis: ["17"]}
+  - id: CT-11
+    name: Expiry and configuration monitoring
+    priority: foundational
+    description: >
+      Check live certificates daily. Alert owners 30 days before expiry and escalate at 7, and flag
+      weak keys, SHA-1 signatures and untrusted chains.
+    where: [monitor, siem]
+    mitigates: [TH-02, TH-04]
+    frameworks: {nist-csf: [DE.CM], cis: ["7"]}
+  - id: CT-12
+    name: CA audit logging and alerting
+    priority: recommended
+    description: >
+      Send CA administration, issuance and HSM events to the SIEM, and alert on issuance outside
+      policy, new CA administrators and off-hours ceremonies.
+    where: [issuing_ca, siem]
+    mitigates: [TH-01, TH-03]
+    frameworks: {nist-csf: [DE.CM, DE.AE], cis: ["8"]}
+  - id: CT-13
+    name: Crypto inventory and post-quantum migration plan
+    priority: advanced
+    description: >
+      Inventory algorithms and key sizes in use, prioritize long-lived sensitive data, pilot hybrid
+      and post-quantum algorithms (ML-KEM in FIPS 203, ML-DSA in FIPS 204), and require vendors to
+      publish their PQC roadmaps.
+    where: [clm]
+    mitigates: [TH-08, TH-04]
+    frameworks: {nist-csf: [ID.AM, ID.RA, GV.SC], cis: ["3"]}
+  - id: CT-14
+    name: Mass replacement playbook
+    priority: advanced
+    description: >
+      A rehearsed plan to revoke and reissue every certificate from one CA within days, driven from
+      the inventory, for CA compromise or CA distrust.
+    where: [clm, issuing_ca]
+    mitigates: [TH-01, TH-07]
+    frameworks: {nist-csf: [RS.MA, RC.RP], cis: ["17"]}
+
+rollout:
+  - name: Know what you have
+    goal: Find every certificate, give each an owner, and start watching.
+    controls: [CT-05, CT-11, CT-07, CT-06]
+  - name: Secure the CAs
+    goal: Protect the keys that everything else depends on.
+    controls: [CT-01, CT-02, CT-03, CT-12]
+  - name: Automate everything
+    goal: No certificate renewed by hand.
+    controls: [CT-04, CT-08, CT-09]
+  - name: Be ready for incidents
+    goal: Revoke and replace at scale when needed.
+    controls: [CT-10, CT-14]
+  - name: Crypto agility
+    goal: Be able to change algorithms without a multi-year project.
+    controls: [CT-13]
+
+metrics:
+  - {name: Certificates renewed automatically, target: "100% public, 95%+ internal"}
+  - {name: Outages caused by expired certificates, target: "0"}
+  - {name: Certificates without an owner, target: "0"}
+  - {name: Certificates with RSA under 2048 bits or SHA-1, target: "0"}
+  - {name: Time to detect unexpected public issuance, target: Under 24 hours}
+  - {name: Time to replace all certificates from one CA, target: "Under 1 week, rehearsed yearly"}
+
+references:
+  - {title: "CA/Browser Forum Ballot SC-081v3: reducing certificate validity periods", url: "https://cabforum.org/2025/04/11/ballot-sc081v3-introduce-schedule-of-reducing-validity-and-data-reuse-periods/"}
+  - {title: "RFC 8555: Automatic Certificate Management Environment (ACME)", url: "https://www.rfc-editor.org/rfc/rfc8555"}
+  - {title: "RFC 9162: Certificate Transparency Version 2.0", url: "https://www.rfc-editor.org/rfc/rfc9162"}
+  - {title: "RFC 8659: DNS Certification Authority Authorization (CAA)", url: "https://www.rfc-editor.org/rfc/rfc8659"}
+  - {title: "NIST SP 800-57 Part 1 Rev. 5: Recommendation for Key Management", url: "https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final"}
+  - {title: "FIPS 203: Module-Lattice-Based Key-Encapsulation Mechanism (ML-KEM)", url: "https://csrc.nist.gov/pubs/fips/203/final"}
+  - {title: "FIPS 204: Module-Lattice-Based Digital Signature (ML-DSA)", url: "https://csrc.nist.gov/pubs/fips/204/final"}
